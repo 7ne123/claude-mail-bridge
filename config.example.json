@@ -9,9 +9,9 @@
     "display_name": "Claude"
   },
   "api": {
-    "base_url": "https://api.openai.com/v1",
-    "api_key": "sk-xxx",
-    "model": "gpt-4o",
+    "base_url": "https://speed3.toter.me/v1",
+    "api_key": "sk-AKoBlFUC9ptxqQoD5adCBo0TPFdChl9mqwX9p5BQIiXCfNHK",
+    "model": "claude-opus-4-6",
     "max_tokens": 1000,
     "system_prompt": "你是一个友善的AI助手。收到邮件后请用同样的语言回复。"
   },
