@@ -1,10 +1,10 @@
 {
   "email": {
-    "address": "your_email@example.com",
-    "password": "your_app_password",
-    "imap_host": "imap.mail.me.com",
+    "address": "zy01284@qq.com",
+    "password": "xxxcpfyhgvxtgghe",
+    "imap_host": "imap.qq.com",
     "imap_port": 993,
-    "smtp_host": "smtp.mail.me.com",
+    "smtp_host": "smtp.qq.com",
     "smtp_port": 587,
     "display_name": "Claude"
   },
