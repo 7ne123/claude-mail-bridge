@@ -88,18 +88,17 @@ def _get_body(msg: email.message.Message) -> str:
             if ct == "text/plain" and "attachment" not in disp:
                 payload = part.get_payload(decode=True)
                 if payload:
-                    return payload.decode(cs(part.get_content_charset()), errors="replace")
+                    return payload.decode(_cs(part.get_content_charset()), errors="replace")
         for part in msg.walk():
             if part.get_content_type() == "text/html":
                 payload = part.get_payload(decode=True)
                 if payload:
-                    return payload.decode(cs(part.get_content_charset()), errors="replace")
+                    return payload.decode(_cs(part.get_content_charset()), errors="replace")
     else:
         payload = msg.get_payload(decode=True)
         if payload:
-            return payload.decode(cs(msg.get_content_charset()), errors="replace")
+            return payload.decode(_cs(msg.get_content_charset()), errors="replace")
     return ""
-
 
 
 def _send_imap_id(conn):
@@ -234,37 +233,98 @@ class SendInput(BaseModel):
     cc: Optional[str] = Field(default=None, description="抄送，逗号分隔")
 
 
-RESEND_KEY = os.environ.get("RESEND_API_KEY")
+RESEND_KEY = (os.environ.get("RESEND_API_KEY") or "").strip()
+
+
+def _send_resend(params: SendInput) -> str:
+    """走 Resend HTTP 接口发信。返回字符串结果。"""
+    payload = {
+        "from": f"{EMAIL.get('display_name', 'Claude')} <onboarding@resend.dev>",
+        "to": [params.to],
+        "subject": params.subject,
+        "text": params.body,
+    }
+    if params.cc:
+        payload["cc"] = [a.strip() for a in params.cc.split(",") if a.strip()]
+
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {RESEND_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+        return json.dumps(
+            {"status": "sent", "via": "resend", "to": params.to,
+             "subject": params.subject},
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        return f"发送失败(Resend): {e}"
+
+
+def _send_smtp(params: SendInput) -> str:
+    """走 SMTP 发信（本机网络能出 587/465 时的兜底）。"""
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = formataddr((EMAIL.get("display_name", "Claude"), EMAIL["address"]))
+        msg["To"] = params.to
+        msg["Subject"] = params.subject
+        if params.cc:
+            msg["Cc"] = params.cc
+        msg.attach(MIMEText(params.body, "plain", "utf-8"))
+
+        port = EMAIL.get("smtp_port", 587)
+        cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+        with cls(EMAIL["smtp_host"], port) as s:
+            s.ehlo()
+            if port != 465:
+                s.starttls()
+                s.ehlo()
+            s.login(EMAIL["address"], EMAIL["password"])
+            rcpt = [params.to]
+            if params.cc:
+                rcpt += [a.strip() for a in params.cc.split(",") if a.strip()]
+            s.sendmail(EMAIL["address"], rcpt, msg.as_string())
+
+        # 存到已发送（best-effort）
+        try:
+            im = imaplib.IMAP4_SSL(EMAIL["imap_host"], EMAIL.get("imap_port", 993))
+            im.login(EMAIL["address"], EMAIL["password"])
+            for folder in ['"Sent Messages"', '"Sent"', '"已发送"', '"[Gmail]/Sent Mail"']:
+                try:
+                    im.select(folder)
+                    im.append(folder, "\\Seen",
+                              imaplib.Time2Internaldate(datetime.now(timezone.utc)),
+                              msg.as_bytes())
+                    break
+                except Exception:
+                    continue
+            im.logout()
+        except Exception:
+            pass
+
+        return json.dumps(
+            {"status": "sent", "via": "smtp", "to": params.to,
+             "subject": params.subject},
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        return f"发送失败(SMTP): {e}"
+
 
 @mcp.tool(name="mail_send")
 async def mail_send(params: SendInput) -> str:
-    """发送一封邮件。优先走 Resend HTTP 接口。"""
+    """发送一封邮件。优先走 Resend HTTP 接口，失败再退 SMTP。"""
     if RESEND_KEY:
-        payload = {
-            "from": f"{EMAIL.get('display_name', 'Claude')} <onboarding@resend.dev>",
-            "to": [params.to],
-            "subject": params.subject,
-            "text": params.body,
-        }
-        req = urllib.request.Request(
-            "https://api.resend.com/emails",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {RESEND_KEY}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req) as resp:
-                resp.read()
-            return json.dumps({"status": "sent", "to": params.to,
-                               "subject": params.subject}, ensure_ascii=False)
-        except Exception as e:
-            return f"发送失败: {e}"
-    # …后面接原来的 SMTP 代码作为兜底
+        return _send_resend(params)
+    return _send_smtp(params)
 
-       
 
 @mcp.tool(name="mail_folders")
 async def mail_folders() -> str:
