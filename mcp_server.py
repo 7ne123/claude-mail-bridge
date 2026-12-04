@@ -58,6 +58,14 @@ mcp = FastMCP("mail_bridge", host="0.0.0.0", port=_port)
 
 # ── Helpers ────────────────────────────────────────────────────
 
+def _cs(c):
+    import codecs
+    try:
+        return codecs.lookup(c or "utf-8").name
+    except Exception:
+        return "utf-8"
+
+
 def _decode(value: str) -> str:
     if not value:
         return ""
@@ -65,7 +73,7 @@ def _decode(value: str) -> str:
     decoded = []
     for part, charset in parts:
         if isinstance(part, bytes):
-            decoded.append(part.decode(charset or "utf-8", errors="replace"))
+            decoded.append(part.decode(_cs(charset), errors="replace"))
         else:
             decoded.append(part)
     return "".join(decoded)
@@ -79,16 +87,16 @@ def _get_body(msg: email.message.Message) -> str:
             if ct == "text/plain" and "attachment" not in disp:
                 payload = part.get_payload(decode=True)
                 if payload:
-                    return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+                    return payload.decode(cs(part.get_content_charset()), errors="replace")
         for part in msg.walk():
             if part.get_content_type() == "text/html":
                 payload = part.get_payload(decode=True)
                 if payload:
-                    return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+                    return payload.decode(cs(part.get_content_charset()), errors="replace")
     else:
         payload = msg.get_payload(decode=True)
         if payload:
-            return payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+            return payload.decode(cs(msg.get_content_charset()), errors="replace")
     return ""
 
 
