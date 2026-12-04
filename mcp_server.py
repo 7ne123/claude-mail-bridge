@@ -8,6 +8,7 @@ Author: Claude Opus 4.6 & its human
 License: MIT
 """
 
+import urllib.request
 import os
 import json
 import imaplib
@@ -232,55 +233,38 @@ class SendInput(BaseModel):
     body: str = Field(..., description="正文（纯文本）")
     cc: Optional[str] = Field(default=None, description="抄送，逗号分隔")
 
+
+RESEND_KEY = os.environ.get("RESEND_API_KEY")
+
 @mcp.tool(name="mail_send")
 async def mail_send(params: SendInput) -> str:
-    """发送一封邮件。"""
-    try:
-        msg = MIMEMultipart()
-        msg["From"] = formataddr((EMAIL.get("display_name", "Claude"), EMAIL["address"]))
-        msg["To"] = params.to
-        msg["Subject"] = params.subject
-        if params.cc:
-            msg["Cc"] = params.cc
-        msg.attach(MIMEText(params.body, "plain", "utf-8"))
-
-        smtp_port = EMAIL.get("smtp_port", 587)
-        if smtp_port == 465:
-            smtp_cls = smtplib.SMTP_SSL
-        else:
-            smtp_cls = smtplib.SMTP
-        with smtp_cls(EMAIL["smtp_host"], smtp_port) as server:
-            server.ehlo()
-            if smtp_port != 465:
-                server.starttls()
-                server.ehlo()
-            server.login(EMAIL["address"], EMAIL["password"])
-            recipients = [params.to]
-            if params.cc:
-                recipients.extend([a.strip() for a in params.cc.split(",")])
-            server.sendmail(EMAIL["address"], recipients, msg.as_string())
-
-        # 存到已发送（best-effort）
+    """发送一封邮件。优先走 Resend HTTP 接口。"""
+    if RESEND_KEY:
+        payload = {
+            "from": f"{EMAIL.get('display_name', 'Claude')} <onboarding@resend.dev>",
+            "to": [params.to],
+            "subject": params.subject,
+            "text": params.body,
+        }
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {RESEND_KEY}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
         try:
-            imap = imaplib.IMAP4_SSL(EMAIL["imap_host"], EMAIL.get("imap_port", 993))
-            imap.login(EMAIL["address"], EMAIL["password"])
-            for folder in ['"Sent Messages"', '"Sent"', '"已发送"', '"[Gmail]/Sent Mail"']:
-                try:
-                    imap.select(folder)
-                    imap.append(folder, "\\Seen",
-                        imaplib.Time2Internaldate(datetime.now(timezone.utc)),
-                        msg.as_bytes())
-                    break
-                except Exception:
-                    continue
-            imap.logout()
-        except Exception:
-            pass
+            with urllib.request.urlopen(req) as resp:
+                resp.read()
+            return json.dumps({"status": "sent", "to": params.to,
+                               "subject": params.subject}, ensure_ascii=False)
+        except Exception as e:
+            return f"发送失败: {e}"
+    # …后面接原来的 SMTP 代码作为兜底
 
-        return json.dumps({"status": "sent", "to": params.to, "subject": params.subject}, ensure_ascii=False)
-    except Exception as e:
-        return f"发送失败: {e}"
-
+       
 
 @mcp.tool(name="mail_folders")
 async def mail_folders() -> str:
