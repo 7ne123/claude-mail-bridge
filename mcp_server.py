@@ -9,6 +9,7 @@ License: MIT
 """
 
 import urllib.request
+import urllib.error
 import os
 import json
 import imaplib
@@ -231,21 +232,36 @@ class SendInput(BaseModel):
     subject: str = Field(..., description="主题")
     body: str = Field(..., description="正文（纯文本）")
     cc: Optional[str] = Field(default=None, description="抄送，逗号分隔")
+    reply_to: Optional[str] = Field(default=None, description="回复地址，可选")
 
 
 RESEND_KEY = (os.environ.get("RESEND_API_KEY") or "").strip()
+# 发信人地址：优先 MAIL_FROM（你自己的域名地址），其次 RESEND_FROM，
+# 最后退回 onboarding@resend.dev（该地址仅能寄给 Resend 账号本人邮箱）
+MAIL_FROM = (os.environ.get("MAIL_FROM") or os.environ.get("RESEND_FROM") or "").strip()
+
+
+def _from_address() -> str:
+    name = EMAIL.get("display_name", "Claude")
+    if MAIL_FROM:
+        if "<" in MAIL_FROM and ">" in MAIL_FROM:
+            return MAIL_FROM
+        return f"{name} <{MAIL_FROM}>"
+    return f"{name} <onboarding@resend.dev>"
 
 
 def _send_resend(params: SendInput) -> str:
     """走 Resend HTTP 接口发信。返回字符串结果。"""
     payload = {
-        "from": f"{EMAIL.get('display_name', 'Claude')} <onboarding@resend.dev>",
+        "from": _from_address(),
         "to": [params.to],
         "subject": params.subject,
         "text": params.body,
     }
     if params.cc:
         payload["cc"] = [a.strip() for a in params.cc.split(",") if a.strip()]
+    if params.reply_to:
+        payload["reply_to"] = params.reply_to
 
     req = urllib.request.Request(
         "https://api.resend.com/emails",
@@ -258,12 +274,15 @@ def _send_resend(params: SendInput) -> str:
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            resp.read()
+            body = resp.read().decode("utf-8", errors="replace")
         return json.dumps(
-            {"status": "sent", "via": "resend", "to": params.to,
-             "subject": params.subject},
+            {"status": "sent", "via": "resend", "from": payload["from"],
+             "to": params.to, "subject": params.subject, "response": body},
             ensure_ascii=False,
         )
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")
+        return f"发送失败(Resend HTTP {e.code}): {detail}"
     except Exception as e:
         return f"发送失败(Resend): {e}"
 
@@ -277,6 +296,8 @@ def _send_smtp(params: SendInput) -> str:
         msg["Subject"] = params.subject
         if params.cc:
             msg["Cc"] = params.cc
+        if params.reply_to:
+            msg["Reply-To"] = params.reply_to
         msg.attach(MIMEText(params.body, "plain", "utf-8"))
 
         port = EMAIL.get("smtp_port", 587)
