@@ -240,6 +240,9 @@ RESEND_KEY = (os.environ.get("RESEND_API_KEY") or "").strip()
 # 最后退回 onboarding@resend.dev（该地址仅能寄给 Resend 账号本人邮箱）
 MAIL_FROM = (os.environ.get("MAIL_FROM") or os.environ.get("RESEND_FROM") or "").strip()
 
+# 必须带正常 User-Agent，否则 Cloudflare 会返回 1010（浏览器完整性拦截）
+_UA = "claude-mail-bridge/1.0 (+https://github.com/0xblewalker/claude-mail-bridge)"
+
 
 def _from_address() -> str:
     name = EMAIL.get("display_name", "Claude")
@@ -269,6 +272,8 @@ def _send_resend(params: SendInput) -> str:
         headers={
             "Authorization": f"Bearer {RESEND_KEY}",
             "Content-Type": "application/json",
+            "User-Agent": _UA,
+            "Accept": "application/json",
         },
         method="POST",
     )
